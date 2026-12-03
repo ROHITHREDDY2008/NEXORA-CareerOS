@@ -1,0 +1,6 @@
+{
+  "name": "NEXORA — AI-Powered Career Operating System",
+  "description": "An AI-powered career operating system for students and professionals to discover, roadmap, learn, build, and land opportunities.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
