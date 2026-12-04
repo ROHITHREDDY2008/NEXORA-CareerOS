@@ -15,6 +15,7 @@ import {
   Wrench
 } from 'lucide-react';
 import { LoadingState, ErrorState, EmptyState } from './UIStates';
+import { parseJsonApiResponse } from '../utils/apiResponse';
 
 interface LearnViewProps {
   onSelectTab: (tab: CareerAreaId) => void;
@@ -28,7 +29,10 @@ export function LearnView({ onSelectTab, profile }: LearnViewProps) {
     const saved = localStorage.getItem(STORAGE_KEY_LEARN);
     if (saved) {
       try {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        if (parsed && Array.isArray(parsed.skillModules)) {
+          return parsed;
+        }
       } catch (e) {
         console.error('Failed to parse saved learning plan', e);
       }
@@ -42,7 +46,7 @@ export function LearnView({ onSelectTab, profile }: LearnViewProps) {
 
   // Save learning plan to localStorage whenever it updates
   useEffect(() => {
-    if (learningPlan) {
+    if (learningPlan && Array.isArray(learningPlan.skillModules)) {
       localStorage.setItem(STORAGE_KEY_LEARN, JSON.stringify(learningPlan));
     }
   }, [learningPlan]);
@@ -95,9 +99,10 @@ export function LearnView({ onSelectTab, profile }: LearnViewProps) {
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to generate weekly learning plan.');
+      const data = await parseJsonApiResponse(res, 'Failed to generate weekly learning plan.');
+
+      if (!data?.learningPlan || !Array.isArray(data.learningPlan.skillModules)) {
+        throw new Error('Received an incomplete learning plan structure from AI server.');
       }
 
       setLearningPlan({
@@ -175,16 +180,23 @@ export function LearnView({ onSelectTab, profile }: LearnViewProps) {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Learning Task Progress Tracking</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">{learningPlan.weeklyOverview}</p>
+              <p className="text-xs text-slate-600 dark:text-slate-400">{learningPlan.weeklyOverview}</p>
             </div>
             <div className="flex items-center gap-3">
-              <span className="text-2xl font-black text-indigo-600 dark:text-indigo-400 tabular-nums">{progressPercent}%</span>
+              <span className="text-2xl font-black text-indigo-700 dark:text-indigo-400 tabular-nums">{progressPercent}%</span>
               <span className="text-xs font-semibold px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 rounded-lg">
                 Completed
               </span>
             </div>
           </div>
-          <div className="w-full bg-slate-100 dark:bg-slate-800 h-3 rounded-full overflow-hidden">
+          <div
+            role="progressbar"
+            aria-label="Weekly learning plan completion"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressPercent}
+            className="w-full bg-slate-100 dark:bg-slate-800 h-3 rounded-full overflow-hidden"
+          >
             <div 
               className="bg-indigo-600 h-full rounded-full transition-all duration-500" 
               style={{ width: `${progressPercent}%` }}
@@ -195,13 +207,15 @@ export function LearnView({ onSelectTab, profile }: LearnViewProps) {
 
       {/* Priority Filter Tabs */}
       {learningPlan && (
-        <div className="flex flex-wrap items-center gap-2 p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm w-fit">
+        <div role="group" aria-label="Filter learning modules by priority" className="flex flex-wrap items-center gap-2 p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm w-fit">
           {(['All', 'High', 'Medium', 'Low'] as const).map((priority) => (
             <button
               key={priority}
+              type="button"
+              aria-pressed={activePriorityFilter === priority}
               onClick={() => setActivePriorityFilter(priority)}
               className={`px-4 py-2 text-xs font-medium rounded-xl transition-colors ${
-                activePriorityFilter === priority ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                activePriorityFilter === priority ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
               }`}
             >
               {priority} Priority
@@ -224,15 +238,16 @@ export function LearnView({ onSelectTab, profile }: LearnViewProps) {
       {!isLoading && !error && !learningPlan && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center shadow-sm space-y-4">
           <div className="w-12 h-12 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-2xl flex items-center justify-center mx-auto">
-            <BookOpen className="w-6 h-6" />
+            <BookOpen className="w-6 h-6" aria-hidden="true" />
           </div>
           <div className="max-w-md mx-auto space-y-1">
             <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">No Weekly Learning Plan Generated Yet</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Click <span className="font-semibold text-indigo-600 dark:text-indigo-400">"Generate Weekly Learning Plan"</span> above to identify your skill gaps and get structured learning modules.
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Click <span className="font-semibold text-indigo-700 dark:text-indigo-400">"Generate Weekly Learning Plan"</span> above to identify your skill gaps and get structured learning modules.
             </p>
           </div>
           <button
+            type="button"
             onClick={handleGenerateLearningPlan}
             className="px-5 py-2.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl transition-colors shadow-sm"
           >
@@ -244,7 +259,7 @@ export function LearnView({ onSelectTab, profile }: LearnViewProps) {
       {!isLoading && !error && learningPlan && (
         <div className="space-y-8 animate-in fade-in duration-300">
           <div className="space-y-6">
-            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
               Prioritized Skill Learning Modules ({filteredModules.length})
             </h3>
 
@@ -256,18 +271,18 @@ export function LearnView({ onSelectTab, profile }: LearnViewProps) {
                 {/* Module Header */}
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
                   <div className="space-y-1.5">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-md ${
                         module.priority === 'High' 
-                          ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300 border border-red-200 dark:border-red-900'
+                          ? 'bg-red-50 text-red-800 dark:bg-red-950/50 dark:text-red-300 border border-red-200 dark:border-red-900'
                           : module.priority === 'Medium'
-                          ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200 dark:border-amber-900'
-                          : 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
+                          ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200 dark:border-amber-900'
+                          : 'bg-indigo-50 text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
                       }`}>
                         {module.priority} Priority Skill
                       </span>
-                      <span className="text-[10px] font-semibold text-slate-400 flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
+                      <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 flex items-center gap-1">
+                        <Clock className="w-3 h-3" aria-hidden="true" />
                         Duration Estimate: {module.learningDurationEstimate}
                       </span>
                     </div>
@@ -278,7 +293,7 @@ export function LearnView({ onSelectTab, profile }: LearnViewProps) {
                 {/* Importance Reason */}
                 <div className="p-4 bg-indigo-50/40 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/40 rounded-xl space-y-1">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
-                    <Info className="w-4 h-4" />
+                    <Info className="w-4 h-4" aria-hidden="true" />
                     <span>Why this skill is important for your target career:</span>
                   </div>
                   <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -291,13 +306,13 @@ export function LearnView({ onSelectTab, profile }: LearnViewProps) {
                   {/* Beginner Steps */}
                   <div className="space-y-3 p-5 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200 dark:border-slate-800">
                     <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
-                      <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                      <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
                       <span>Beginner Steps</span>
                     </h5>
                     <ul className="space-y-2">
-                      {module.beginnerSteps.map((step, idx) => (
-                        <li key={idx} className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300">
-                          <span className="font-bold text-indigo-600 dark:text-indigo-400">{idx + 1}.</span>
+                      {(module.beginnerSteps || []).map((step, idx) => (
+                        <li key={idx} className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+                          <span className="font-bold text-indigo-700 dark:text-indigo-400">{idx + 1}.</span>
                           <span>{step}</span>
                         </li>
                       ))}
@@ -307,13 +322,13 @@ export function LearnView({ onSelectTab, profile }: LearnViewProps) {
                   {/* Recommended Resources */}
                   <div className="space-y-3 p-5 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200 dark:border-slate-800">
                     <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
-                      <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <BookOpen className="w-4 h-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                       <span>Recommended Resources</span>
                     </h5>
                     <ul className="space-y-2">
-                      {module.recommendedResources.map((res, idx) => (
-                        <li key={idx} className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-1.5 shrink-0" />
+                      {(module.recommendedResources || []).map((res, idx) => (
+                        <li key={idx} className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-1.5 shrink-0" aria-hidden="true" />
                           <span>{res}</span>
                         </li>
                       ))}
@@ -323,13 +338,13 @@ export function LearnView({ onSelectTab, profile }: LearnViewProps) {
                   {/* Practical Exercises */}
                   <div className="space-y-3 p-5 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200 dark:border-slate-800">
                     <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
-                      <Wrench className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                      <Wrench className="w-4 h-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
                       <span>Practical Exercises</span>
                     </h5>
                     <ul className="space-y-2">
-                      {module.practicalExercises.map((ex, idx) => (
-                        <li key={idx} className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300">
-                          <span className="w-1.5 h-1.5 rounded-full bg-sky-500 mt-1.5 shrink-0" />
+                      {(module.practicalExercises || []).map((ex, idx) => (
+                        <li key={idx} className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+                          <span className="w-1.5 h-1.5 rounded-full bg-sky-500 mt-1.5 shrink-0" aria-hidden="true" />
                           <span>{ex}</span>
                         </li>
                       ))}
@@ -339,40 +354,39 @@ export function LearnView({ onSelectTab, profile }: LearnViewProps) {
 
                 {/* Actionable Learning Tasks */}
                 <div className="space-y-3 pt-2">
-                  <h5 className="text-xs font-bold uppercase tracking-wider text-slate-400">Actionable Learning Tasks</h5>
+                  <h5 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Actionable Learning Tasks</h5>
                   <div className="grid grid-cols-1 gap-2.5">
-                    {module.tasks.map((task) => (
-                      <div
+                    {(module.tasks || []).map((task) => (
+                      <button
                         key={task.id}
+                        type="button"
+                        aria-pressed={task.completed}
                         onClick={() => handleToggleTask(module.id, task.id)}
-                        className={`flex items-start justify-between p-3.5 rounded-xl border transition-all cursor-pointer ${
+                        className={`w-full text-left flex items-start justify-between gap-3 p-3.5 rounded-xl border transition-all cursor-pointer ${
                           task.completed
-                            ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/50 text-slate-500 dark:text-slate-400 line-through'
+                            ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/50 text-slate-600 dark:text-slate-300 line-through'
                             : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-slate-200 hover:border-indigo-500/50'
                         }`}
                       >
-                        <div className="flex items-start gap-3">
-                          <button 
-                            type="button"
-                            className="mt-0.5 text-indigo-600 dark:text-indigo-400 focus:outline-none"
-                          >
+                        <span className="flex items-start gap-3">
+                          <span aria-hidden="true" className="mt-0.5 text-indigo-600 dark:text-indigo-400 shrink-0">
                             {task.completed ? (
-                              <CheckSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                              <CheckSquare className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                             ) : (
-                              <Square className="w-4 h-4 text-slate-400" />
+                              <Square className="w-4 h-4 text-slate-500 dark:text-slate-400" />
                             )}
-                          </button>
-                          <div className="space-y-0.5">
+                          </span>
+                          <span className="space-y-0.5">
                             <span className="text-xs font-medium block">{task.title}</span>
-                            <span className="text-[10px] text-slate-400">Estimate: {task.estimatedTimeline}</span>
-                          </div>
-                        </div>
+                            <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Estimate: {task.estimatedTimeline}</span>
+                          </span>
+                        </span>
                         <span className={`text-[10px] font-semibold px-2 py-0.5 rounded shrink-0 ${
-                          task.completed ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300' : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
+                          task.completed ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300' : 'bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-200'
                         }`}>
                           {task.completed ? 'Completed' : 'Pending'}
                         </span>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </div>

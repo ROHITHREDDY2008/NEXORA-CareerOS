@@ -17,6 +17,7 @@ import {
   Code
 } from 'lucide-react';
 import { LoadingState, ErrorState, EmptyState } from './UIStates';
+import { parseJsonApiResponse } from '../utils/apiResponse';
 
 interface BuildViewProps {
   onSelectTab: (tab: CareerAreaId) => void;
@@ -25,12 +26,43 @@ interface BuildViewProps {
 
 const STORAGE_KEY_BUILD = 'nexora_build_projects';
 
+function isSafeHttpUrl(url?: string): url is string {
+  return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+}
+
+function normalizeBuildProjectsData(raw: any): BuildProjectsData | null {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.projects)) return null;
+  return {
+    targetCareer: typeof raw.targetCareer === 'string' ? raw.targetCareer : '',
+    portfolioOverview: typeof raw.portfolioOverview === 'string' ? raw.portfolioOverview : '',
+    generatedAt: typeof raw.generatedAt === 'string' ? raw.generatedAt : '',
+    projects: raw.projects
+      .filter((p: any) => p && typeof p === 'object')
+      .map((p: any, idx: number) => ({
+        id: typeof p.id === 'string' && p.id.trim() ? p.id : `p-${idx + 1}`,
+        title: typeof p.title === 'string' ? p.title : `Project ${idx + 1}`,
+        description: typeof p.description === 'string' ? p.description : '',
+        problemSolved: typeof p.problemSolved === 'string' ? p.problemSolved : '',
+        difficultyLevel: p.difficultyLevel === 'Beginner' || p.difficultyLevel === 'Advanced' ? p.difficultyLevel : 'Intermediate',
+        technologiesRequired: Array.isArray(p.technologiesRequired) ? p.technologiesRequired.map(String) : [],
+        skillsDeveloped: Array.isArray(p.skillsDeveloped) ? p.skillsDeveloped.map(String) : [],
+        implementationPlan: Array.isArray(p.implementationPlan) ? p.implementationPlan.map(String) : [],
+        expectedDeliverables: Array.isArray(p.expectedDeliverables) ? p.expectedDeliverables.map(String) : [],
+        estimatedCompletionTime: typeof p.estimatedCompletionTime === 'string' ? p.estimatedCompletionTime : '3 weeks (Estimate)',
+        status: p.status === 'In Progress' || p.status === 'Completed' ? p.status : 'Not Started',
+        githubUrl: isSafeHttpUrl(p.githubUrl) ? p.githubUrl.trim() : undefined,
+        demoUrl: isSafeHttpUrl(p.demoUrl) ? p.demoUrl.trim() : undefined,
+        savedToPortfolio: Boolean(p.savedToPortfolio),
+      })),
+  };
+}
+
 export function BuildView({ onSelectTab, profile }: BuildViewProps) {
   const [buildData, setBuildData] = useState<BuildProjectsData | null>(() => {
     const saved = localStorage.getItem(STORAGE_KEY_BUILD);
     if (saved) {
       try {
-        return JSON.parse(saved);
+        return normalizeBuildProjectsData(JSON.parse(saved));
       } catch (e) {
         console.error('Failed to parse saved build projects', e);
       }
@@ -94,15 +126,16 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to generate project ideas.');
-      }
+      const data = await parseJsonApiResponse(res, 'Failed to generate project ideas.');
 
-      setBuildData({
+      const normalized = normalizeBuildProjectsData({
         ...data.buildProjects,
         generatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       });
+      if (!normalized) {
+        throw new Error('Received an incomplete project list structure from AI server.');
+      }
+      setBuildData(normalized);
     } catch (err: any) {
       setError(err.message || 'An error occurred while communicating with the AI server.');
     } finally {
@@ -221,16 +254,23 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Portfolio Completion Tracking</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">{buildData.portfolioOverview}</p>
+              <p className="text-xs text-slate-600 dark:text-slate-400">{buildData.portfolioOverview}</p>
             </div>
             <div className="flex items-center gap-3">
-              <span className="text-2xl font-black text-indigo-600 dark:text-indigo-400 tabular-nums">{progressPercent}%</span>
+              <span className="text-2xl font-black text-indigo-700 dark:text-indigo-400 tabular-nums">{progressPercent}%</span>
               <span className="text-xs font-semibold px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 rounded-lg">
                 Portfolio Ready
               </span>
             </div>
           </div>
-          <div className="w-full bg-slate-100 dark:bg-slate-800 h-3 rounded-full overflow-hidden">
+          <div
+            role="progressbar"
+            aria-label="Portfolio project completion"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressPercent}
+            className="w-full bg-slate-100 dark:bg-slate-800 h-3 rounded-full overflow-hidden"
+          >
             <div 
               className="bg-indigo-600 h-full rounded-full transition-all duration-500" 
               style={{ width: `${progressPercent}%` }}
@@ -241,35 +281,43 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
 
       {/* Filter Tabs */}
       {buildData && (
-        <div className="flex flex-wrap items-center gap-2 p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm w-fit">
+        <div role="group" aria-label="Filter projects by status" className="flex flex-wrap items-center gap-2 p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm w-fit">
           <button
+            type="button"
+            aria-pressed={activeTabFilter === 'all'}
             onClick={() => setActiveTabFilter('all')}
             className={`px-4 py-2 text-xs font-medium rounded-xl transition-colors ${
-              activeTabFilter === 'all' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              activeTabFilter === 'all' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
             All Projects ({buildData.projects.length})
           </button>
           <button
+            type="button"
+            aria-pressed={activeTabFilter === 'portfolio'}
             onClick={() => setActiveTabFilter('portfolio')}
             className={`px-4 py-2 text-xs font-medium rounded-xl transition-colors ${
-              activeTabFilter === 'portfolio' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              activeTabFilter === 'portfolio' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
             Saved to Portfolio ({buildData.projects.filter(p => p.savedToPortfolio).length})
           </button>
           <button
+            type="button"
+            aria-pressed={activeTabFilter === 'in-progress'}
             onClick={() => setActiveTabFilter('in-progress')}
             className={`px-4 py-2 text-xs font-medium rounded-xl transition-colors ${
-              activeTabFilter === 'in-progress' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              activeTabFilter === 'in-progress' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
             In Progress ({buildData.projects.filter(p => p.status === 'In Progress').length})
           </button>
           <button
+            type="button"
+            aria-pressed={activeTabFilter === 'completed'}
             onClick={() => setActiveTabFilter('completed')}
             className={`px-4 py-2 text-xs font-medium rounded-xl transition-colors ${
-              activeTabFilter === 'completed' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              activeTabFilter === 'completed' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
             Completed ({buildData.projects.filter(p => p.status === 'Completed').length})
@@ -291,15 +339,16 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
       {!isLoading && !error && !buildData && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center shadow-sm space-y-4">
           <div className="w-12 h-12 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-2xl flex items-center justify-center mx-auto">
-            <Wrench className="w-6 h-6" />
+            <Wrench className="w-6 h-6" aria-hidden="true" />
           </div>
           <div className="max-w-md mx-auto space-y-1">
             <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">No Project Ideas Generated Yet</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Click <span className="font-semibold text-indigo-600 dark:text-indigo-400">"Generate Project Ideas"</span> above to build your portfolio project roadmap.
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Click <span className="font-semibold text-indigo-700 dark:text-indigo-400">"Generate Project Ideas"</span> above to build your portfolio project roadmap.
             </p>
           </div>
           <button
+            type="button"
             onClick={handleGenerateProjects}
             className="px-5 py-2.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl transition-colors shadow-sm"
           >
@@ -311,7 +360,7 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
       {!isLoading && !error && buildData && (
         <div className="space-y-8 animate-in fade-in duration-300">
           <div className="space-y-6">
-            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
               Personalized Project Ideas ({filteredProjects.length})
             </h3>
 
@@ -326,18 +375,18 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-md ${
                         project.difficultyLevel === 'Advanced' 
-                          ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300 border border-red-200 dark:border-red-900'
+                          ? 'bg-red-50 text-red-800 dark:bg-red-950/50 dark:text-red-300 border border-red-200 dark:border-red-900'
                           : project.difficultyLevel === 'Intermediate'
-                          ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200 dark:border-amber-900'
-                          : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
+                          ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200 dark:border-amber-900'
+                          : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
                       }`}>
                         {project.difficultyLevel} Level
                       </span>
-                      <span className="text-[10px] font-semibold text-slate-400 flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
+                      <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 flex items-center gap-1">
+                        <Clock className="w-3 h-3" aria-hidden="true" />
                         Duration Estimate: {project.estimatedCompletionTime}
                       </span>
-                      <span className="text-[10px] uppercase font-semibold px-2 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-md">
+                      <span className="text-[10px] uppercase font-semibold px-2 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-md">
                         Status: {project.status}
                       </span>
                     </div>
@@ -345,8 +394,10 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
                     <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{project.description}</p>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex flex-wrap items-center gap-3 shrink-0">
                     <button
+                      type="button"
+                      aria-pressed={project.savedToPortfolio}
                       onClick={() => handleTogglePortfolio(project.id)}
                       className={`flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl border transition-colors ${
                         project.savedToPortfolio
@@ -354,11 +405,12 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
                           : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
                       }`}
                     >
-                      {project.savedToPortfolio ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+                      {project.savedToPortfolio ? <BookmarkCheck className="w-4 h-4" aria-hidden="true" /> : <Bookmark className="w-4 h-4" aria-hidden="true" />}
                       <span>{project.savedToPortfolio ? 'In Portfolio' : 'Save to Portfolio'}</span>
                     </button>
 
                     <select
+                      aria-label={`Project status for ${project.title}`}
                       value={project.status}
                       onChange={(e) => handleUpdateStatus(project.id, e.target.value as ProjectStatus)}
                       className="px-3 py-2 text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -373,7 +425,7 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
                 {/* Problem Solved */}
                 <div className="p-4 bg-indigo-50/40 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/40 rounded-xl space-y-1">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
-                    <Info className="w-4 h-4" />
+                    <Info className="w-4 h-4" aria-hidden="true" />
                     <span>Problem Solved:</span>
                   </div>
                   <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -398,7 +450,7 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
                     <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">Skills Developed</h5>
                     <div className="flex flex-wrap gap-1.5">
                       {project.skillsDeveloped.map((skill) => (
-                        <span key={skill} className="px-2.5 py-1 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-lg text-xs font-medium">
+                        <span key={skill} className="px-2.5 py-1 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-lg text-xs font-medium">
                           {skill}
                         </span>
                       ))}
@@ -409,11 +461,11 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
                 {/* Implementation Plan & Deliverables */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="space-y-3">
-                    <h5 className="text-xs font-bold uppercase tracking-wider text-slate-400">Step-by-Step Implementation Plan</h5>
+                    <h5 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Step-by-Step Implementation Plan</h5>
                     <ol className="space-y-2">
                       {project.implementationPlan.map((step, idx) => (
-                        <li key={idx} className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300">
-                          <span className="font-bold text-indigo-600 dark:text-indigo-400 shrink-0">{idx + 1}.</span>
+                        <li key={idx} className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300">
+                          <span className="font-bold text-indigo-700 dark:text-indigo-400 shrink-0">{idx + 1}.</span>
                           <span>{step}</span>
                         </li>
                       ))}
@@ -421,11 +473,11 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
                   </div>
 
                   <div className="space-y-3">
-                    <h5 className="text-xs font-bold uppercase tracking-wider text-slate-400">Expected Deliverables</h5>
+                    <h5 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Expected Deliverables</h5>
                     <ul className="space-y-2">
                       {project.expectedDeliverables.map((deliv, idx) => (
-                        <li key={idx} className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-1.5 shrink-0" />
+                        <li key={idx} className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-1.5 shrink-0" aria-hidden="true" />
                           <span>{deliv}</span>
                         </li>
                       ))}
@@ -435,28 +487,29 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
 
                 {/* GitHub & Demo Links Section */}
                 <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-center gap-4 text-xs">
-                    {project.githubUrl ? (
-                      <a href={project.githubUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400 hover:underline">
-                        <Github className="w-4 h-4" />
+                  <div className="flex flex-wrap items-center gap-4 text-xs">
+                    {isSafeHttpUrl(project.githubUrl) ? (
+                      <a href={project.githubUrl.trim()} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 text-indigo-700 dark:text-indigo-400 hover:underline">
+                        <Github className="w-4 h-4" aria-hidden="true" />
                         <span>GitHub Repository</span>
-                        <ExternalLink className="w-3 h-3" />
+                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
                       </a>
                     ) : (
-                      <span className="text-slate-400">No GitHub link recorded</span>
+                      <span className="text-slate-600 dark:text-slate-400">No GitHub link recorded</span>
                     )}
 
-                    {project.demoUrl ? (
-                      <a href={project.demoUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 hover:underline">
-                        <ExternalLink className="w-4 h-4" />
+                    {isSafeHttpUrl(project.demoUrl) ? (
+                      <a href={project.demoUrl.trim()} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 hover:underline">
+                        <ExternalLink className="w-4 h-4" aria-hidden="true" />
                         <span>Live Demo</span>
                       </a>
                     ) : (
-                      <span className="text-slate-400">No live demo link recorded</span>
+                      <span className="text-slate-600 dark:text-slate-400">No live demo link recorded</span>
                     )}
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => {
                       setEditingProjectId(project.id);
                       setTempGithub(project.githubUrl || '');
@@ -469,24 +522,25 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
                   </button>
                 </div>
 
-                {/* Inline Editing Modal for URLs */}
+                {/* Inline Editing Panel for URLs */}
                 {editingProjectId === project.id && (
                   <div className="p-4 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-4 animate-in fade-in duration-200">
                     <div className="flex items-center justify-between">
                       <h5 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-slate-100">Record Repository & Demo Links</h5>
-                      <button onClick={() => setEditingProjectId(null)} className="text-slate-400 hover:text-slate-600">&times;</button>
+                      <button type="button" aria-label="Close project links editor" onClick={() => setEditingProjectId(null)} className="text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white px-1">&times;</button>
                     </div>
 
                     {urlError && (
-                      <div className="p-2.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg text-xs text-red-700 dark:text-red-300">
+                      <div role="alert" className="p-2.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg text-xs text-red-800 dark:text-red-300">
                         {urlError}
                       </div>
                     )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">GitHub Repository URL</label>
+                        <label htmlFor={`github-url-${project.id}`} className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">GitHub Repository URL</label>
                         <input
+                          id={`github-url-${project.id}`}
                           type="url"
                           value={tempGithub}
                           onChange={(e) => setTempGithub(e.target.value)}
@@ -495,8 +549,9 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Live Demo URL</label>
+                        <label htmlFor={`demo-url-${project.id}`} className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Live Demo URL</label>
                         <input
+                          id={`demo-url-${project.id}`}
                           type="url"
                           value={tempDemo}
                           onChange={(e) => setTempDemo(e.target.value)}
@@ -508,12 +563,14 @@ export function BuildView({ onSelectTab, profile }: BuildViewProps) {
 
                     <div className="flex items-center justify-end gap-2 pt-2">
                       <button
+                        type="button"
                         onClick={() => setEditingProjectId(null)}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-lg"
+                        className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-lg"
                       >
                         Cancel
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleSaveUrls(project.id)}
                         className="px-4 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg shadow-sm"
                       >

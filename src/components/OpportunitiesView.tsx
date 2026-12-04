@@ -17,6 +17,7 @@ import {
   Info
 } from 'lucide-react';
 import { LoadingState, ErrorState, EmptyState } from './UIStates';
+import { parseJsonApiResponse } from '../utils/apiResponse';
 
 interface OpportunitiesViewProps {
   onSelectTab: (tab: CareerAreaId) => void;
@@ -25,12 +26,37 @@ interface OpportunitiesViewProps {
 
 const STORAGE_KEY_OPPS = 'nexora_opportunities_data';
 
+function normalizeOpportunitiesData(raw: any): OpportunitiesData | null {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.opportunities)) return null;
+  return {
+    generatedAt: typeof raw.generatedAt === 'string' ? raw.generatedAt : '',
+    opportunities: raw.opportunities
+      .filter((opp: any) => opp && typeof opp === 'object')
+      .map((opp: any, idx: number) => ({
+        id: typeof opp.id === 'string' && opp.id.trim() ? opp.id : `opp-${idx + 1}`,
+        title: typeof opp.title === 'string' ? opp.title : `Opportunity ${idx + 1}`,
+        organizer: typeof opp.organizer === 'string' ? opp.organizer : 'Organizer',
+        category: typeof opp.category === 'string' ? opp.category : 'Hackathon',
+        eligibilityRequirements: typeof opp.eligibilityRequirements === 'string' ? opp.eligibilityRequirements : '',
+        locationOrOnline: typeof opp.locationOrOnline === 'string' ? opp.locationOrOnline : 'Online',
+        deadline: typeof opp.deadline === 'string' ? opp.deadline : '',
+        applicationUrl: typeof opp.applicationUrl === 'string' ? opp.applicationUrl : '',
+        sourceAndVerifiedDate: typeof opp.sourceAndVerifiedDate === 'string' ? opp.sourceAndVerifiedDate : '',
+        matchExplanation: typeof opp.matchExplanation === 'string' ? opp.matchExplanation : '',
+        isMatch: Boolean(opp.isMatch),
+        saved: Boolean(opp.saved),
+        status: typeof opp.status === 'string' ? opp.status : 'Interested',
+        isExpired: Boolean(opp.isExpired),
+      })) as OpportunityItem[],
+  };
+}
+
 export function OpportunitiesView({ onSelectTab, profile }: OpportunitiesViewProps) {
   const [oppsData, setOppsData] = useState<OpportunitiesData | null>(() => {
     const saved = localStorage.getItem(STORAGE_KEY_OPPS);
     if (saved) {
       try {
-        return JSON.parse(saved);
+        return normalizeOpportunitiesData(JSON.parse(saved));
       } catch (e) {
         console.error('Failed to parse saved opportunities', e);
       }
@@ -60,21 +86,31 @@ export function OpportunitiesView({ onSelectTab, profile }: OpportunitiesViewPro
     setError(null);
 
     try {
+      let discoveryAnalysis = null;
+      const savedDiscovery = localStorage.getItem('nexora_career_discovery');
+      if (savedDiscovery) {
+        try { discoveryAnalysis = JSON.parse(savedDiscovery); } catch (e) {}
+      }
+
       const res = await fetch('/api/career/opportunities', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ studentProfile: profile }),
+        body: JSON.stringify({
+          studentProfile: profile,
+          ...(discoveryAnalysis ? { discoveryAnalysis } : {}),
+        }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to discover opportunities.');
-      }
+      const data = await parseJsonApiResponse(res, 'Failed to discover opportunities.');
 
-      setOppsData({
+      const normalized = normalizeOpportunitiesData({
         ...data.opportunitiesData,
         generatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       });
+      if (!normalized) {
+        throw new Error('Received an incomplete opportunities structure from AI server.');
+      }
+      setOppsData(normalized);
     } catch (err: any) {
       setError(err.message || 'An error occurred while communicating with the AI server.');
     } finally {
@@ -162,8 +198,10 @@ export function OpportunitiesView({ onSelectTab, profile }: OpportunitiesViewPro
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             {/* Search Input */}
             <div className="relative flex-1">
-              <Search className="absolute left-3.5 top-3 w-4 h-4 text-slate-400" />
+              <Search className="absolute left-3.5 top-3 w-4 h-4 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+              <label htmlFor="opp-search-input" className="sr-only">Search opportunities</label>
               <input
+                id="opp-search-input"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -174,6 +212,8 @@ export function OpportunitiesView({ onSelectTab, profile }: OpportunitiesViewPro
 
             {/* Saved Only Toggle */}
             <button
+              type="button"
+              aria-pressed={savedOnly}
               onClick={() => setSavedOnly(!savedOnly)}
               className={`flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl border transition-colors ${
                 savedOnly
@@ -181,7 +221,7 @@ export function OpportunitiesView({ onSelectTab, profile }: OpportunitiesViewPro
                   : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
               }`}
             >
-              <Bookmark className="w-4 h-4" />
+              <Bookmark className="w-4 h-4" aria-hidden="true" />
               <span>Saved Only</span>
             </button>
           </div>
@@ -189,8 +229,9 @@ export function OpportunitiesView({ onSelectTab, profile }: OpportunitiesViewPro
           <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
             {/* Category Filter */}
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-500">Category:</span>
+              <label htmlFor="opp-category-filter" className="text-xs font-semibold text-slate-600 dark:text-slate-400">Category:</label>
               <select
+                id="opp-category-filter"
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
                 className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -206,8 +247,9 @@ export function OpportunitiesView({ onSelectTab, profile }: OpportunitiesViewPro
 
             {/* Status Filter */}
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-500">Status:</span>
+              <label htmlFor="opp-status-filter" className="text-xs font-semibold text-slate-600 dark:text-slate-400">Status:</label>
               <select
+                id="opp-status-filter"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -238,15 +280,16 @@ export function OpportunitiesView({ onSelectTab, profile }: OpportunitiesViewPro
       {!isLoading && !error && !oppsData && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center shadow-sm space-y-4">
           <div className="w-12 h-12 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-2xl flex items-center justify-center mx-auto">
-            <Briefcase className="w-6 h-6" />
+            <Briefcase className="w-6 h-6" aria-hidden="true" />
           </div>
           <div className="max-w-md mx-auto space-y-1">
             <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">No Opportunities Discovered Yet</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Click <span className="font-semibold text-indigo-600 dark:text-indigo-400">"Discover Opportunities"</span> above to load verified global student listings.
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Click <span className="font-semibold text-indigo-700 dark:text-indigo-400">"Discover Opportunities"</span> above to load verified global student listings.
             </p>
           </div>
           <button
+            type="button"
             onClick={handleFetchOpportunities}
             className="px-5 py-2.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl transition-colors shadow-sm"
           >
@@ -258,10 +301,10 @@ export function OpportunitiesView({ onSelectTab, profile }: OpportunitiesViewPro
       {!isLoading && !error && oppsData && (
         <div className="space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
               AI-Generated Opportunity Suggestions (Unverified Live Status) ({filteredOpportunities.length})
             </h3>
-            <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">Verify deadlines & status on official links</span>
+            <span className="text-xs text-amber-800 dark:text-amber-300 font-medium">Verify deadlines & status on official links</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -276,33 +319,35 @@ export function OpportunitiesView({ onSelectTab, profile }: OpportunitiesViewPro
                       {opp.category}
                     </span>
                     <button
+                      type="button"
                       onClick={() => handleToggleSave(opp.id)}
                       className={`p-2 rounded-xl transition-colors ${
                         opp.saved 
                           ? 'bg-indigo-600 text-white' 
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                       }`}
                       aria-label="Save Opportunity"
+                      aria-pressed={opp.saved}
                     >
-                      {opp.saved ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+                      {opp.saved ? <BookmarkCheck className="w-4 h-4" aria-hidden="true" /> : <Bookmark className="w-4 h-4" aria-hidden="true" />}
                     </button>
                   </div>
 
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2 text-xs text-slate-500">
-                      <Building2 className="w-3.5 h-3.5 text-indigo-500" />
+                    <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                      <Building2 className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" />
                       <span className="font-semibold text-slate-700 dark:text-slate-300">{opp.organizer}</span>
                     </div>
                     <h4 className="text-lg font-bold text-slate-900 dark:text-slate-100">{opp.title}</h4>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-400 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-400 pt-1">
                     <div className="flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-indigo-500" />
+                      <Calendar className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" />
                       <span>Deadline: {opp.deadline}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 text-indigo-500" />
+                      <MapPin className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" />
                       <span>{opp.locationOrOnline}</span>
                     </div>
                   </div>
@@ -314,19 +359,20 @@ export function OpportunitiesView({ onSelectTab, profile }: OpportunitiesViewPro
                       : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/60 text-slate-700 dark:text-slate-300'
                   }`}>
                     <div className="font-bold flex items-center gap-1.5">
-                      <Info className="w-3.5 h-3.5 shrink-0" />
+                      <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       <span>Profile Match Analysis:</span>
                     </div>
                     <p className="leading-relaxed">{opp.matchExplanation}</p>
                   </div>
 
-                  <div className="space-y-1 text-xs text-slate-500">
+                  <div className="space-y-1 text-xs text-slate-600 dark:text-slate-400">
                     <span className="font-semibold text-slate-700 dark:text-slate-300">Eligibility:</span> {opp.eligibilityRequirements}
                   </div>
                 </div>
 
                 <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
                   <select
+                    aria-label={`Application status for ${opp.title}`}
                     value={opp.status}
                     onChange={(e) => handleUpdateStatus(opp.id, e.target.value as ApplicationStatus)}
                     className="px-3 py-1.5 text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -339,13 +385,18 @@ export function OpportunitiesView({ onSelectTab, profile }: OpportunitiesViewPro
                   </select>
 
                   <a
-                    href={opp.applicationUrl}
+                    href={/^https?:\/\//i.test(opp.applicationUrl || '') ? opp.applicationUrl : '#'}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={(e) => {
+                      if (!/^https?:\/\//i.test(opp.applicationUrl || '')) {
+                        e.preventDefault();
+                      }
+                    }}
                     className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg shadow-sm transition-colors"
                   >
                     <span>Apply Official</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                   </a>
                 </div>
               </div>
